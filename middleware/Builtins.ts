@@ -284,6 +284,11 @@ export const builtins = {
       const singleCase = createVar([signature, expr], Meta.CASE);
       const functionObject = caseToFunction(singleCase);
       return createCallableFunction(functionObject, singleCase);
+    }),
+    newFunction(2, [Meta.SIGNATURE, Primitives.ANY], ([signature, result]) => {
+      const singleCase = createVar([signature, createVar(result, Primitives.EXPRESSION)], Meta.CASE);
+      const functionObject = caseToFunction(singleCase);
+      return createCallableFunction(functionObject, singleCase);
     })
   ],
   "\\>": [
