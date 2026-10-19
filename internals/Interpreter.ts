@@ -329,6 +329,19 @@ function unknownVariablesInExpressionRec(
     if (name === "=") {
       table.assignments.push(args[0].value);
     }
+
+    if (callIsLambda(name, args)) {
+      // Extract variables in signature and then exclude those from the expression result.
+      // Is it safe to write these to the assignments table?  Since the value is mutated, but they only exist in this scope?
+      const [signature, lambdaExpr] = args;
+      // Maybe this deserves a helper?
+      // Just to get the list of names from a Signature, or the name from a Pattern.
+      signature.value
+          .map(v => v.value[0].value[0].value)
+          .forEach(v => table.assignments.push(v));
+      unknownVariablesInExpressionRec(lambdaExpr, table);
+      return;
+    }
   }
   // Probably need to check context for variable being defined
   if (
@@ -353,6 +366,19 @@ function unknownVariablesInExpressionRec(
   ) {
     unknownVariablesInExpressionRec(expr.value, table);
   }
+}
+
+// Hardcoded cases in which a function is defined.  Is there a better way?
+function callIsLambda(name: string, args: FeverVar[]): boolean {
+  if (!(['->', '=>'].includes(name))) {
+    return false;
+  }
+
+  if (args.length !== 2) {
+    return false;
+  }
+
+  return aliasMatches(args[0].type, "SIGNATURE");
 }
 
 export function recreateExpressionWithVariables(
