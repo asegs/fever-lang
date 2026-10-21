@@ -1,4 +1,5 @@
 import { callFunctionByReference } from "../internals/Interpreter";
+import {FeverVar} from "../middleware/Types.ts";
 
 export function morphTypes(value, toType, ctx) {
   let intermediateValue = value;
@@ -22,4 +23,12 @@ export function charListToJsString (v) {
     concatenated += v.value[i].value;
   }
   return concatenated;
-};
+}
+
+export function variableNamesFromSignature(signature: FeverVar) {
+  // A Signature is a list of Patterns.
+  // A Pattern is a tuple of (Condition, Type), get the Condition.
+  // A Condition is a tuple of (Name, Expression, Weight).
+  return signature.value
+      .map(v => v.value[0].value[0].value);
+}

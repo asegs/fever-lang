@@ -22,7 +22,7 @@ import {
   exitFunction,
 } from "../middleware/CallStackDebugger.ts";
 import { registerBuiltins } from "../lib/StandardLib";
-import { morphTypes } from "../lib/TypeUtils";
+import {morphTypes, variableNamesFromSignature} from "../lib/TypeUtils";
 import {
   argumentCountError,
   noPatternMatch,
@@ -334,10 +334,7 @@ function unknownVariablesInExpressionRec(
       // Extract variables in signature and then exclude those from the expression result.
       // Is it safe to write these to the assignments table?  Since the value is mutated, but they only exist in this scope?
       const [signature, lambdaExpr] = args;
-      // Maybe this deserves a helper?
-      // Just to get the list of names from a Signature, or the name from a Pattern.
-      signature.value
-          .map(v => v.value[0].value[0].value)
+      variableNamesFromSignature(signature)
           .forEach(v => table.assignments.push(v));
       unknownVariablesInExpressionRec(lambdaExpr, table);
       return;
