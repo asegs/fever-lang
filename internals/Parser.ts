@@ -174,6 +174,19 @@ const isNegation = (text: string, idx: number): boolean => {
 
 // Used when traversing through source with nesting to track current depth in various structures.
 class Tracker {
+  trackBuffers = false;
+  buffers = {
+    '}': [],
+    ']': [],
+    ')': [],
+    '"': [],
+    "'": []
+  };
+  lastClosedType = null;
+  lastClosedBuffer = null;
+  constructor(trackBuffers: boolean = false) {
+    this.trackBuffers = trackBuffers;
+  }
   // Only changed when not in double quotes.
   singleQuotes = 0;
   // Only changed when not in single quotes.
@@ -196,6 +209,9 @@ class Tracker {
 
   // Switches on input char, mutates proper (if any) nesting tracker.
   handleSyntaxChars(char: string): boolean {
+    if (this.trackBuffers) {
+      this.addCharToAllBuffers(char);
+    }
     switch (char) {
       case '"':
         if (!this.inSingleQuotes()) {
@@ -209,26 +225,77 @@ class Tracker {
           return true;
         }
         break;
+    }
+
+    if (this.quoted()) {
+      if (this.trackBuffers) {
+        this.lastClosedType = null;
+        this.lastClosedBuffer = null;
+      }
+      return false;
+    }
+
+    switch (char) {
       case "(":
+        if (this.trackBuffers) {
+          this.buffers[')'].push(char);
+          this.lastClosedBuffer = null;
+          this.lastClosedType = null;
+        }
         this.openParens++;
         return true;
       case "[":
+        if (this.trackBuffers) {
+          this.buffers[']'].push(char);
+          this.lastClosedBuffer = null;
+          this.lastClosedType = null;
+        }
         this.openBrackets++;
         return true;
       case "{":
+        if (this.trackBuffers) {
+          this.buffers['}'].push(char);
+          this.lastClosedBuffer = null;
+          this.lastClosedType = null;
+        }
         this.openBraces++;
         return true;
       case ")":
+        if (this.trackBuffers) {
+          this.lastClosedType = char;
+          this.lastClosedBuffer = this.buffers[char].pop();
+        }
         this.openParens--;
         return true;
       case "]":
+        if (this.trackBuffers) {
+          this.lastClosedType = char;
+          this.lastClosedBuffer = this.buffers[char].pop();
+        }
         this.openBrackets--;
         return true;
       case "}":
+        if (this.trackBuffers) {
+          this.lastClosedType = char;
+          this.lastClosedBuffer = this.buffers[char].pop();
+        }
         this.openBraces--;
         return true;
     }
+
+    if (this.trackBuffers) {
+      this.lastClosedType = null;
+      this.lastClosedBuffer = null;
+    }
     return false;
+  }
+
+  private addCharToAllBuffers(char: string) {
+    for (const group of Object.values(this.buffers)) {
+      for (let i = 0; i < group.length; i++) {
+        group[i] += char;
+      }
+    }
   }
 
   // Checks if at the top of a statement and therefore not nested at all.
@@ -244,6 +311,22 @@ class Tracker {
   // Counts the number of open nesting characters.
   syntaxTermCount(): number {
     return this.openParens + this.openBrackets + this.openBraces;
+  }
+
+  hasLastBuffer(): boolean {
+    return !!this.lastClosedBuffer;
+  }
+
+  getLastBuffer(): string {
+    if (!this.trackBuffers) {
+      throw new Error("Attempted to get buffer on non-buffer tracking tracker.")
+    }
+
+    if (!this.lastClosedBuffer) {
+      throw new Error("Attempted to get buffer when no buffer exists.")
+    }
+
+    return this.lastClosedBuffer;
   }
 }
 
@@ -347,13 +430,28 @@ function preprocessMethodSyntax(text: string): string {
         itemBuffer = text.slice(i + backwardsOffset, i);
       }
 
-      if (!itemBuffer || itemBuffer.startsWith("(")) {
+      if (!itemBuffer || itemBuffer.startsWith("(") || itemBuffer.startsWith("[")) {
         if (itemBuffer) {
           backwardsOffset--;
         }
         let operatorBuffer = "";
+
         while (i + backwardsOffset >= 0) {
           const char = text[i + backwardsOffset];
+          if (['(','[','{'].includes(char)) {
+            break;
+          }
+          if ([')',']'].includes(char)) {
+            const tracker = new Tracker();
+            tracker.handleSyntaxChars(char);
+            while (i + backwardsOffset > 0 && !tracker.isInTopLevelContext()) {
+              backwardsOffset--;
+              tracker.handleSyntaxChars(text[i + backwardsOffset]);
+            }
+            backwardsOffset--;
+            operatorBuffer = "";
+            continue;
+          }
           if (char === ",") {
             break;
           }
@@ -401,7 +499,6 @@ function preprocessMethodSyntax(text: string): string {
 
   return text;
 }
-
 // Breaks a string of text into syntax and operator token objects.
 function tokenize(segment: string): ParseNode[] {
   const tokens: ParseNode[] = [];
@@ -522,8 +619,49 @@ function getCaptureGroup(text: string): CaptureGroupMeta {
   };
 }
 
+function processTrailingGroup(text: string): ParseNode | null {
+  const tracker = new Tracker(true);
+  for (const char of text) {
+    tracker.handleSyntaxChars(char);
+  }
+
+  if (!tracker.hasLastBuffer()) {
+    return null;
+  }
+
+  const group = tracker.getLastBuffer();
+  const left = text.slice(0, text.length - group.length);
+  const isIndex = tracker.lastClosedType === "]";
+  const isCall = tracker.lastClosedType === ')' && (left.endsWith(")") || left.endsWith("]"));
+  if (!left || !(isIndex || isCall)) {
+    return null;
+  }
+
+  const leftSide = processSyntaxNode(leafNode(left));
+  const args = trimAndSplitOnCommas(group).map((arg) => shunt(arg));
+
+  if (isIndex) {
+    return {
+      text: "get",
+      type: ParseNodeType.FUNCTION_CALL,
+      children: [leftSide, ...args]
+    }
+  }
+
+  return {
+    text: "__call__",
+    type: ParseNodeType.FUNCTION_CALL,
+    children: [leftSide, {text: "", type: ParseNodeType.LIST, children: args}]
+  }
+}
+
 // Corecursively prefixes and orders infixes on tokens in text with `shunt`.
 function processSyntaxNode(node: ParseNode): ParseNode {
+  const trailing = processTrailingGroup(node.text);
+  if (trailing) {
+    return trailing;
+  }
+
   const nodeText = node.text;
   const group = getCaptureGroup(nodeText);
   const [start, _] = group.nestingDimensions;
@@ -698,7 +836,8 @@ export function trimAndSplitOnCommas(text: string): string[] {
 // "x = 3 + 5" becomes "=(x,+(3,5))"
 export function parse(rawText: string): ParseNode {
   // Convert methods to function calls, then orders infix operators
-  return shunt(preprocessMethodSyntax(rawText), true);
+  const methodCorrectedForm = preprocessMethodSyntax(rawText);
+  return shunt(methodCorrectedForm, true);
 }
 
 function makeSignatureFromText(signatureText: string): ParseNode {

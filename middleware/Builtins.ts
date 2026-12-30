@@ -893,4 +893,14 @@ export const builtins = {
   passthrough: [
     newFunction(1, [Primitives.ANY], ([item]) => createMonadPassthrough(item)),
   ],
+  __call__: [
+      newFunction(2, [Meta.FUNCTION, Meta.LIST], ([fn, args]) => {
+        return callFunctionByReference(
+            fn,
+            args.value,
+            ctx,
+            "lambda"
+        );
+      })
+  ]
 };
