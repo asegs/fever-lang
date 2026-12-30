@@ -180,6 +180,7 @@ export const Meta = {
 export const Shorthands = {
   "#": Primitives.NUMBER,
   fn: Meta.FUNCTION,
+  "%": Meta.STRING
 };
 
 export function isAlias(t: FeverType): boolean {

@@ -1,0 +1,15 @@
+Optional = {value}
+Empty = new(Optional, null)
+Of = {null} => Empty
+Of = {v} => (new(Optional, v))
+
+-> = {Empty, _} => Empty
+-> = {o:Optional, f:fn} => (Of(f(value(o))))
+-> = {o:Optional, e:Expression} => (Of(eval_@(value(o),e)))
+
+~> = {Empty, _} => Empty
+~> = {o:Optional, f:fn} => (f(value(o)).?(o, Empty))
+~> = {o:Optional, e:Expression} => (eval_@(value(o),e).?(o, Empty))
+
+\> = {Empty, v} => (v)
+\> = {o:Optional, _} => (value(o))

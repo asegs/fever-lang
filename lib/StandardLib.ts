@@ -49,6 +49,10 @@ export const standardLib = [
   "first = {vs:[]} => (get(vs,0))",
   "last = {vs:[]} => (get(vs, len(vs) - 1))",
   "time_diff = {result: []} => (last(result) - first(result))",
+  "eval_@ = {v, e: Expression} => (\n" +
+  "_f_ = {@} -> e\n" +
+  "_f_(v)\n" +
+  ")"
 ];
 
 export const registerBuiltins = (ctx: Context, extraBuiltins?: any) => {

@@ -1,24 +1,47 @@
-// All built in operators and their precedence.  Higher precedence is grouped first.
-const operatorsToPrecedences = {
-  "+": 9,
-  "-": 9,
-  "*": 10,
-  "/": 10,
-  "%": 8,
-  ">": 6,
-  "<": 6,
-  "<=": 6,
-  ">=": 6,
-  "==": 6,
-  "..": 7,
-  "&": 5,
-  "|": 5,
-  "->": 4,
-  "~>": 4,
-  "\\>": 4,
-  "=>": 3,
-  "=": 2,
-};
+type Operator = {
+  operator: string,
+  precedence: number,
+  leftSpace?: boolean,
+  rightSpace?: boolean
+}
+
+const operators:{ [id: string] : Operator; } = {};
+
+export function registerOperator(operator: string, precedence: number, leftSpace?: boolean, rightSpace?: boolean) {
+    const operatorEntry: Operator = {
+        operator: operator,
+        precedence: precedence,
+        leftSpace: !!leftSpace,
+        rightSpace: !!rightSpace
+    };
+
+    operators[operator] = operatorEntry;
+}
+
+registerOperator("+", 9);
+registerOperator("-", 9);
+registerOperator("*", 10);
+registerOperator("/", 10);
+registerOperator("**", 11);
+registerOperator("%", 8);
+registerOperator(">", 6);
+registerOperator("<", 6);
+registerOperator("<=", 6);
+registerOperator(">=", 6);
+registerOperator("==", 6);
+registerOperator("..", 7);
+registerOperator("&", 5);
+registerOperator("|", 5);
+registerOperator("->", 4);
+registerOperator("~>", 4);
+registerOperator("\\>", 4);
+registerOperator("=>", 3);
+registerOperator("=", 2);
+registerOperator(":=", 2);
+
+registerOperator("and", 5, true, true);
+registerOperator("or", 5, true, true);
+registerOperator("in", 6, true, true);
 
 // A character from a string and its next character as well.
 type SucceededCharacter = {
@@ -46,20 +69,87 @@ function getSucceedingCharacter(text: string, idx: number): SucceededCharacter {
 // Checks to see if the next character added to the current is a valid operator.
 // If so, takes those two.  If not, checks the current one.  If it is, takes that.
 // If neither are valid, decides not an operator.
+
+// This unfortunately restricts >2 character operators.  Maybe a different more advanced lookahead and response?
+// I.e. return the operator?
 function handleAmbiguousOperators(text: string, idx: number): OperatorAction {
   const surroundings = getSucceedingCharacter(text, idx);
   if (!surroundings.next) {
-    return surroundings.current in operatorsToPrecedences
+    return surroundings.current in operators
       ? OperatorAction.TAKE
       : OperatorAction.IGNORE;
   }
-  if (surroundings.current + surroundings.next in operatorsToPrecedences) {
+  if (surroundings.current + surroundings.next in operators) {
     return OperatorAction.TAKE_AND_NEXT;
   }
-  if (surroundings.current in operatorsToPrecedences) {
+  if (surroundings.current in operators) {
     return OperatorAction.TAKE;
   }
   return OperatorAction.IGNORE;
+}
+
+function nextOperator(text: string, idx: number): string {
+    const preceededBySpace = idx > 0 && text[idx - 1] === ' ';
+    let buffer = "";
+    let candidates = Object.values(operators);
+    let lastExactMatch = null;
+    let offset = 0;
+    do {
+      if (idx + offset >= text.length) {
+        if (lastExactMatch) {
+            // Will we still need to do a space check here?
+            return lastExactMatch.operator;
+        }
+        return "";
+      }
+      buffer += text[idx + offset++];
+      candidates = candidates.filter(o => {
+        if (!o.operator.startsWith(buffer)) {
+          return false;
+        }
+        if (!preceededBySpace && o.leftSpace) {
+          return false;
+        }
+        return !(idx + offset >= text.length && o.rightSpace);
+      });
+      const exactMatches = candidates.filter(o => {
+        if (o.operator !== buffer) {
+          return false;
+        }
+
+        return !(o.rightSpace && text[idx + offset] !== " ");
+
+
+
+      });
+      if (exactMatches.length === 1) {
+        lastExactMatch = exactMatches[0];
+
+        if (candidates.length === 1) {
+          break;
+        }
+      }
+    } while (candidates.length > 0);
+
+    let returnedOperator = "";
+
+    if (candidates.length === 0) {
+      if (lastExactMatch) {
+        returnedOperator = lastExactMatch.operator;
+      } else {
+        return "";
+      }
+    } else {
+      returnedOperator = lastExactMatch.operator;
+    }
+
+    if (returnedOperator === "-") {
+      if (isNegation(text, idx)) {
+            return "";
+      }
+    }
+
+    return returnedOperator;
 }
 
 // Finds the last non-space character in a string at a position.
@@ -79,35 +169,24 @@ const isNegation = (text: string, idx: number): boolean => {
   if (prev === null) {
     return true;
   }
-  return prev in operatorsToPrecedences || extras.includes(prev);
+  return prev in operators || extras.includes(prev);
 };
-
-// Handles cases where more context than the next character is needed to disambiguate a potential operator.
-const specialOperatorCases = {
-  "-": (text: string, idx: number): OperatorAction => {
-    const action = handleAmbiguousOperators(text, idx);
-    if (action === OperatorAction.TAKE_AND_NEXT) {
-      return OperatorAction.TAKE_AND_NEXT;
-    }
-    return isNegation(text, idx) ? OperatorAction.IGNORE : OperatorAction.TAKE;
-  },
-};
-
-// Wraps the special cases and normal operator disambiguation logic into one function.
-function getCharacterAction(
-  char: string,
-  source: string,
-  position: number,
-): OperatorAction {
-  if (char in specialOperatorCases) {
-    return specialOperatorCases[char](source, position);
-  }
-
-  return handleAmbiguousOperators(source, position);
-}
 
 // Used when traversing through source with nesting to track current depth in various structures.
 class Tracker {
+  trackBuffers = false;
+  buffers = {
+    '}': [],
+    ']': [],
+    ')': [],
+    '"': [],
+    "'": []
+  };
+  lastClosedType = null;
+  lastClosedBuffer = null;
+  constructor(trackBuffers: boolean = false) {
+    this.trackBuffers = trackBuffers;
+  }
   // Only changed when not in double quotes.
   singleQuotes = 0;
   // Only changed when not in single quotes.
@@ -130,6 +209,9 @@ class Tracker {
 
   // Switches on input char, mutates proper (if any) nesting tracker.
   handleSyntaxChars(char: string): boolean {
+    if (this.trackBuffers) {
+      this.addCharToAllBuffers(char);
+    }
     switch (char) {
       case '"':
         if (!this.inSingleQuotes()) {
@@ -143,26 +225,77 @@ class Tracker {
           return true;
         }
         break;
+    }
+
+    if (this.quoted()) {
+      if (this.trackBuffers) {
+        this.lastClosedType = null;
+        this.lastClosedBuffer = null;
+      }
+      return false;
+    }
+
+    switch (char) {
       case "(":
+        if (this.trackBuffers) {
+          this.buffers[')'].push(char);
+          this.lastClosedBuffer = null;
+          this.lastClosedType = null;
+        }
         this.openParens++;
         return true;
       case "[":
+        if (this.trackBuffers) {
+          this.buffers[']'].push(char);
+          this.lastClosedBuffer = null;
+          this.lastClosedType = null;
+        }
         this.openBrackets++;
         return true;
       case "{":
+        if (this.trackBuffers) {
+          this.buffers['}'].push(char);
+          this.lastClosedBuffer = null;
+          this.lastClosedType = null;
+        }
         this.openBraces++;
         return true;
       case ")":
+        if (this.trackBuffers) {
+          this.lastClosedType = char;
+          this.lastClosedBuffer = this.buffers[char].pop();
+        }
         this.openParens--;
         return true;
       case "]":
+        if (this.trackBuffers) {
+          this.lastClosedType = char;
+          this.lastClosedBuffer = this.buffers[char].pop();
+        }
         this.openBrackets--;
         return true;
       case "}":
+        if (this.trackBuffers) {
+          this.lastClosedType = char;
+          this.lastClosedBuffer = this.buffers[char].pop();
+        }
         this.openBraces--;
         return true;
     }
+
+    if (this.trackBuffers) {
+      this.lastClosedType = null;
+      this.lastClosedBuffer = null;
+    }
     return false;
+  }
+
+  private addCharToAllBuffers(char: string) {
+    for (const group of Object.values(this.buffers)) {
+      for (let i = 0; i < group.length; i++) {
+        group[i] += char;
+      }
+    }
   }
 
   // Checks if at the top of a statement and therefore not nested at all.
@@ -178,6 +311,22 @@ class Tracker {
   // Counts the number of open nesting characters.
   syntaxTermCount(): number {
     return this.openParens + this.openBrackets + this.openBraces;
+  }
+
+  hasLastBuffer(): boolean {
+    return !!this.lastClosedBuffer;
+  }
+
+  getLastBuffer(): string {
+    if (!this.trackBuffers) {
+      throw new Error("Attempted to get buffer on non-buffer tracking tracker.")
+    }
+
+    if (!this.lastClosedBuffer) {
+      throw new Error("Attempted to get buffer when no buffer exists.")
+    }
+
+    return this.lastClosedBuffer;
   }
 }
 
@@ -237,7 +386,7 @@ function isNumeric(char: string) {
 
 // Checks if the current text buffer is the end of any valid infix operator.
 function infixEndsWith(buf: string) {
-  return Object.keys(operatorsToPrecedences).some((key) => key.endsWith(buf));
+  return Object.keys(operators).some((key) => key.endsWith(buf));
 }
 
 // Takes method calls and rewrites them as function invocations, preserving order.
@@ -281,13 +430,28 @@ function preprocessMethodSyntax(text: string): string {
         itemBuffer = text.slice(i + backwardsOffset, i);
       }
 
-      if (!itemBuffer || itemBuffer.startsWith("(")) {
+      if (!itemBuffer || itemBuffer.startsWith("(") || itemBuffer.startsWith("[")) {
         if (itemBuffer) {
           backwardsOffset--;
         }
         let operatorBuffer = "";
+
         while (i + backwardsOffset >= 0) {
           const char = text[i + backwardsOffset];
+          if (['(','[','{'].includes(char)) {
+            break;
+          }
+          if ([')',']'].includes(char)) {
+            const tracker = new Tracker();
+            tracker.handleSyntaxChars(char);
+            while (i + backwardsOffset > 0 && !tracker.isInTopLevelContext()) {
+              backwardsOffset--;
+              tracker.handleSyntaxChars(text[i + backwardsOffset]);
+            }
+            backwardsOffset--;
+            operatorBuffer = "";
+            continue;
+          }
           if (char === ",") {
             break;
           }
@@ -301,7 +465,7 @@ function preprocessMethodSyntax(text: string): string {
           //Match operators
           if (infixEndsWith(char + operatorBuffer)) {
             operatorBuffer = char + operatorBuffer;
-            if (operatorBuffer in operatorsToPrecedences) {
+            if (operatorBuffer in operators) {
               //End, bump index back to before operator, minus 1 so it hits the last char of it.
               backwardsOffset += operatorBuffer.length - 1;
               break;
@@ -335,7 +499,6 @@ function preprocessMethodSyntax(text: string): string {
 
   return text;
 }
-
 // Breaks a string of text into syntax and operator token objects.
 function tokenize(segment: string): ParseNode[] {
   const tokens: ParseNode[] = [];
@@ -351,8 +514,8 @@ function tokenize(segment: string): ParseNode[] {
     }
     tracker.handleSyntaxChars(char);
     if (tracker.isInTopLevelContext()) {
-      const score = getCharacterAction(char, segment, i);
-      if (score === OperatorAction.IGNORE) {
+      const operatorMaybe = nextOperator(segment, i);
+      if (operatorMaybe.length === 0) {
         // Not an operator
         buffer += char;
       } else {
@@ -361,14 +524,8 @@ function tokenize(segment: string): ParseNode[] {
           tokens.push(syntaxToken(buffer));
           buffer = "";
         }
-        if (score === OperatorAction.TAKE) {
-          // Single char operator
-          tokens.push(operatorToken(char));
-        } else if (score === OperatorAction.TAKE_AND_NEXT) {
-          // Double char operator
-          tokens.push(operatorToken(char + segment[i + 1]));
-          i++;
-        }
+        tokens.push(operatorToken(operatorMaybe));
+        i += operatorMaybe.length - 1;
       }
     } else {
       buffer += char;
@@ -462,8 +619,49 @@ function getCaptureGroup(text: string): CaptureGroupMeta {
   };
 }
 
+function processTrailingGroup(text: string): ParseNode | null {
+  const tracker = new Tracker(true);
+  for (const char of text) {
+    tracker.handleSyntaxChars(char);
+  }
+
+  if (!tracker.hasLastBuffer()) {
+    return null;
+  }
+
+  const group = tracker.getLastBuffer();
+  const left = text.slice(0, text.length - group.length);
+  const isIndex = tracker.lastClosedType === "]";
+  const isCall = tracker.lastClosedType === ')' && (left.endsWith(")") || left.endsWith("]"));
+  if (!left || !(isIndex || isCall)) {
+    return null;
+  }
+
+  const leftSide = processSyntaxNode(leafNode(left));
+  const args = trimAndSplitOnCommas(group).map((arg) => shunt(arg));
+
+  if (isIndex) {
+    return {
+      text: "get",
+      type: ParseNodeType.FUNCTION_CALL,
+      children: [leftSide, ...args]
+    }
+  }
+
+  return {
+    text: "__call__",
+    type: ParseNodeType.FUNCTION_CALL,
+    children: [leftSide, {text: "", type: ParseNodeType.LIST, children: args}]
+  }
+}
+
 // Corecursively prefixes and orders infixes on tokens in text with `shunt`.
 function processSyntaxNode(node: ParseNode): ParseNode {
+  const trailing = processTrailingGroup(node.text);
+  if (trailing) {
+    return trailing;
+  }
+
   const nodeText = node.text;
   const group = getCaptureGroup(nodeText);
   const [start, _] = group.nestingDimensions;
@@ -602,20 +800,20 @@ export function shunt(segment: string, isTopLevel?: boolean): ParseNode {
       continue;
     }
 
-    const precedence = operatorsToPrecedences[token.text];
+    const precedence = operators[token.text].precedence;
 
     if (stack.length === 0) {
       stack.push(token);
       continue;
     }
-    if (operatorsToPrecedences[stack[stack.length - 1].text] <= precedence) {
+    if (operators[stack[stack.length - 1].text].precedence <= precedence) {
       stack.push(token);
       pushedToken = true;
     }
 
     while (
       stack.length > 0 &&
-      operatorsToPrecedences[stack[stack.length - 1].text] > precedence
+      operators[stack[stack.length - 1].text].precedence > precedence
     ) {
       result.push(stack.pop());
     }
@@ -638,7 +836,8 @@ export function trimAndSplitOnCommas(text: string): string[] {
 // "x = 3 + 5" becomes "=(x,+(3,5))"
 export function parse(rawText: string): ParseNode {
   // Convert methods to function calls, then orders infix operators
-  return shunt(preprocessMethodSyntax(rawText), true);
+  const methodCorrectedForm = preprocessMethodSyntax(rawText);
+  return shunt(methodCorrectedForm, true);
 }
 
 function makeSignatureFromText(signatureText: string): ParseNode {

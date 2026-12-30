@@ -36,3 +36,16 @@ Auto operations on tuples seems cool, but really causes a lot of problems
 Type expansion making objects way too big and redundant, store on either value or type
 
 Hmmm...auto defined types are being treated as lists?
+
+String <-> char equivalence
+Auto-resolution of expressions failing when they contain unknowns
+This is normal and good, but not for lambdas
+
+If resolving call of function that can define a function, and the parameters match (signature + expression),
+then we can possibly look up the variables used and exclude those from the result in the expression check.
+Can we call the -> function without actually calling/resolving the expression?
+
+unknownVariablesInExpression is the place to handle the check for variable use:
+we can take a call with name "->" or "=>", check that the first arg is a signature, and then exclude the variables defined in that signature.
+This will trigger evaluation of the function definition.  This does mean that exact value pattern matches of the variables named
+won't work if they're named after the function expression, but that's not particularly useful anyway.
