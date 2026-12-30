@@ -196,7 +196,7 @@ export const builtins = {
       createVar(a.value <= b.value, Primitives.BOOLEAN),
     ),
   ],
-  "^": [
+  "**": [
       newFunction(2, [Primitives.NUMBER, Primitives.NUMBER], ([a,b]) =>
         createVar(Math.pow(a.value, b.value), Primitives.NUMBER)
       )

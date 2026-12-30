@@ -22,7 +22,7 @@ registerOperator("+", 9);
 registerOperator("-", 9);
 registerOperator("*", 10);
 registerOperator("/", 10);
-registerOperator("^", 11);
+registerOperator("**", 11);
 registerOperator("%", 8);
 registerOperator(">", 6);
 registerOperator("<", 6);
